@@ -1,0 +1,30 @@
+timezone = "UTC"          # e.g. "Asia/Kolkata"; every time you type or see is in this zone
+reels_dir = "reels"       # one folder per reel: final.mp4, cover.png, post.json
+check_media = true        # check codec, 9:16 and length with ffprobe before scheduling
+max_late_hours = 6        # a reel this overdue is held for you instead of posted at an odd hour
+git_sync = true           # pull before and push after every change, so GitHub Actions sees it
+
+[hosting]
+adapter = "cloudflare-pages"
+project = "my-reels"      # Cloudflare Pages project; files go under a random path
+# url = "https://my-reels.pages.dev"   # set this if the address differs from the project name
+
+[instagram]
+api_version = "v27.0"
+
+[youtube]
+enabled = true
+slot = "19:00"            # daily publish time
+delay_days = 1            # earliest day after the Instagram post
+max_uploads_per_run = 5   # stay under YouTube's daily quota
+category_id = "22"        # 22 People & Blogs, 27 Education, 24 Entertainment
+made_for_kids = false
+title_suffix = " #shorts"
+footer = ""               # added to every description, e.g. your website
+tags = []
+
+[youtube.replace]         # wording that only makes sense on Instagram
+"link in bio" = "link on our channel"
+
+[verify]
+ignore = []               # platform ids of old clashes or duplicates you have accepted

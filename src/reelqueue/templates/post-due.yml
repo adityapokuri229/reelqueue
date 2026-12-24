@@ -1,0 +1,30 @@
+name: Post due reels
+on:
+  schedule:
+    - cron: "*/15 * * * *"  # GitHub can start late or skip a run; the next run catches up
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: post-due
+  cancel-in-progress: false
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /reelqueue.toml
+            post.json
+      - run: pipx install "git+https://github.com/adityapokuri229/reelqueue@v0.1.0"
+      - run: |
+          git config user.name "reelqueue"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: reelqueue post-due
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}

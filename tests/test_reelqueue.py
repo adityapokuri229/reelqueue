@@ -1,0 +1,343 @@
+import contextlib
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+from reelqueue import cli, rules
+from reelqueue.adapters import youtube
+from reelqueue.adapters.fake import FakeHost, FakeInstagram, FakeYouTube
+from reelqueue.config import Config
+from reelqueue.engine import Engine
+from reelqueue.errors import Clash, QuotaReached, ReelqueueError
+from reelqueue.rules import Item
+from reelqueue.store import Store
+
+TZ = ZoneInfo("Asia/Kolkata")
+
+
+def at(day, hour=19):
+    return datetime(2030, 1, day, hour, tzinfo=TZ)
+
+
+class Rules(unittest.TestCase):
+    def test_next_slot_skips_taken_days(self):
+        self.assertEqual(rules.next_slot(date(2030, 1, 8), {date(2030, 1, 8), date(2030, 1, 9)}, time(19), TZ), at(10))
+
+    def test_shift_moves_later_days_only(self):
+        t = {"a": at(1), "b": at(2), "c": at(5)}
+        self.assertEqual(rules.shift(t, "b", 1, TZ), {"b": at(3), "c": at(6)})
+
+    def test_shift_separates_two_on_one_day(self):
+        self.assertEqual(rules.shift({"a": at(1), "b": at(1), "c": at(2)}, "a", 1, TZ), {"a": at(2), "c": at(3)})
+
+    def test_shift_keeps_clock_time_over_dst(self):
+        ny = ZoneInfo("America/New_York")
+        moved = rules.move_days(datetime(2030, 3, 9, 19, tzinfo=ny), 1, ny)
+        self.assertEqual((moved.hour, moved.day), (19, 10))
+
+    def test_same_day_uses_local_days(self):
+        utc = ZoneInfo("UTC")  # 20:00 UTC on the 1st is already the 2nd in India
+        items = [Item("youtube", datetime(2030, 1, 1, 20, tzinfo=utc), "live", "x"), Item("youtube", at(2), "live", "y")]
+        self.assertEqual(len(rules.same_day(items, TZ)), 1)
+        items[0].same_day_ok = True
+        self.assertEqual(rules.same_day(items, TZ), [])
+
+    def test_duplicates_ignore_case_spacing_and_platform(self):
+        items = [Item("youtube", None, "private", "My  Reel"), Item("youtube", at(1), "live", "my reel"),
+                 Item("instagram", at(1), "live", "my reel")]
+        self.assertEqual([len(g) for _, _, g in rules.duplicates(items)], [2])
+
+
+class Flow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cfg = Config(root=Path(tmp.name), timezone=TZ, check_media=False, git_sync=False)
+        for n in "abcde":
+            self.add(n)
+        self.clock = at(1, 9)
+        now = lambda: self.clock
+        self.log = []
+        self.e = Engine(self.cfg, Store(self.cfg.reels), FakeHost(), FakeInstagram(now), FakeYouTube(now), now,
+                        self.log.append, lambda q: True)
+
+    def add(self, n, **meta):
+        d = self.cfg.reels / n
+        d.mkdir(parents=True)
+        (d / "final.mp4").write_bytes(b"x")
+        (d / "cover.png").write_bytes(b"x")
+        (d / "post.json").write_text(json.dumps({"caption": f"Reel {n}\nmore", **meta}))
+
+    def saved(self, n):
+        return json.loads((self.cfg.reels / n / "post.json").read_text())
+
+    def post(self, *names):
+        """Post each on Instagram, one a day from the 1st."""
+        for i, n in enumerate(names):
+            self.clock = at(1 + i, 9)
+            self.e.schedule(n, at(1 + i))
+            self.clock = at(1 + i, 19)
+            self.assertTrue(self.e.post_due())
+
+    def days(self):
+        return {i.reel or i.id: i.at.astimezone(TZ).day for i in self.e._youtube()}
+
+    def test_schedule_refuses_taken_day(self):
+        self.e.schedule("a", at(2))
+        with self.assertRaises(Clash):
+            self.e.schedule("b", at(2, 10))
+        self.assertNotIn("post_at", self.saved("b"))
+        self.e.schedule("b", at(2, 10), allow=True)
+        self.assertEqual(self.e.verify()[1], [])
+
+    def test_schedule_sees_posts_made_outside_the_tool(self):
+        self.e.yt.videos["x"] = Item("youtube", at(3, 8), "scheduled", "By hand", "x")
+        with self.assertRaises(Clash):
+            self.e.schedule("a", at(3), "youtube")
+
+    def test_failed_hosting_leaves_reel_a_draft(self):
+        with mock.patch.object(self.e.host, "check", side_effect=ReelqueueError("offline")), self.assertRaises(ReelqueueError):
+            self.e.schedule("a", at(2))
+        self.assertEqual(self.e.store.get("a").status, "draft")
+
+    def test_queue_follows_instagram_order(self):
+        self.post("c", "a", "b")
+        self.e.queue()
+        self.assertEqual(self.days(), {"c": 4, "a": 5, "b": 6})
+        self.e.queue()
+        self.assertEqual(len(self.e.yt.videos), 3)
+
+    def test_queue_skips_day_filled_by_hand(self):
+        self.post("a")
+        self.e.yt.videos["x"] = Item("youtube", at(2, 8), "scheduled", "By hand", "x")
+        self.e.queue()
+        self.assertEqual(self.days()["a"], 3)
+
+    def test_adding_to_a_day_the_queue_filled_is_refused(self):
+        self.post("a")
+        self.e.queue()
+        with self.assertRaises(Clash):
+            self.e.schedule("b", at(2, 12), "youtube")
+
+    def test_unsaved_upload_is_adopted(self):
+        self.post("a")
+        self.e.queue()
+        r = self.e.store.get("a")
+        del r.meta["youtube"]
+        self.e.queue()
+        self.assertEqual(len(self.e.yt.videos), 1)
+        self.assertEqual(self.saved("a")["youtube"]["id"], "yt-1")
+
+    def test_two_reels_with_one_title_are_not_mixed_up(self):
+        self.add("f", youtube_title="Reel a")
+        self.e.store.reload()
+        self.post("a", "f")
+        self.assertFalse(self.e.queue())
+        self.assertNotIn("youtube", self.saved("f"))
+
+    def test_quota_stops_cleanly(self):
+        self.post("a")
+        with mock.patch.object(self.e.yt, "upload", side_effect=QuotaReached("full")):
+            self.assertTrue(self.e.queue())
+        self.assertNotIn("youtube", self.saved("a"))
+
+    def test_cancel_deletes_and_never_reuploads(self):
+        self.post("a")
+        self.e.queue()
+        self.e.cancel("a")
+        self.e.queue()
+        self.assertEqual(self.e.yt.videos, {})
+        self.assertTrue(self.saved("a")["youtube"]["deleted"])
+        self.e.requeue("a")
+        self.e.queue()
+        self.assertEqual(len(self.e.yt.videos), 1)
+
+    def test_deleted_by_hand_is_not_reuploaded(self):
+        self.post("a")
+        self.e.queue()
+        self.e.yt.videos.clear()
+        self.e.queue()
+        self.assertEqual(self.e.yt.videos, {})
+        self.assertIn("missing", self.e.verify()[1][0])
+
+    def test_cancel_asks_and_protects_public_videos(self):
+        self.post("a")
+        self.e.queue()
+        self.e.confirm = lambda q: False
+        with self.assertRaises(ReelqueueError):
+            self.e.cancel("a")
+        self.clock = at(5)
+        self.e.confirm = lambda q: True
+        with self.assertRaises(ReelqueueError):
+            self.e.cancel("a")
+        self.assertEqual(len(self.e.yt.videos), 1)
+        self.e.cancel("a", delete_public=True)
+        self.assertEqual(self.e.yt.videos, {})
+
+    def test_reschedule_moves_instead_of_uploading_again(self):
+        self.post("a")
+        self.e.queue()
+        self.e.schedule("a", at(9), "youtube")
+        self.assertEqual(self.days(), {"a": 9})
+
+    def test_shift_moves_every_later_short(self):
+        self.post("a", "b", "c")
+        self.e.queue()
+        self.e.shift("b", 1)
+        self.assertEqual(self.days(), {"a": 4, "b": 6, "c": 7})
+        self.assertEqual(datetime.fromisoformat(self.saved("c")["youtube"]["publish_at"]), at(7))
+
+    def test_shift_rolls_back_on_failure(self):
+        self.post("a", "b", "c")
+        self.e.queue()
+        before, real = self.days(), self.e.yt.move
+        bad = next(i.id for i in self.e._youtube() if i.reel == "a")
+
+        def move(vid, when):
+            if vid == bad:
+                raise ReelqueueError("no")
+            real(vid, when)
+        with mock.patch.object(self.e.yt, "move", move), self.assertRaises(ReelqueueError):
+            self.e.shift("a", 1)
+        self.assertEqual(self.days(), before)
+
+    def test_shift_refuses_to_land_on_untracked_video(self):
+        self.post("a")
+        self.e.queue()
+        self.e.yt.videos["x"] = Item("youtube", at(3), "scheduled", "By hand", "x")
+        with self.assertRaises(Clash):
+            self.e.shift("a", 1)
+        self.assertEqual(self.days()["a"], 2)
+
+    def test_shift_instagram(self):
+        for i, n in enumerate("abc"):
+            self.e.schedule(n, at(2 + i))
+        self.e.shift("b", 2)
+        self.assertEqual([self.e.store.get(n).ig_time.day for n in "abc"], [2, 5, 6])
+
+    def test_verify_flags_clash_and_duplicate(self):
+        self.post("a")
+        self.e.queue()
+        v = self.e.yt.videos["yt-1"]
+        self.e.yt.videos["x"] = Item("youtube", v.at, "scheduled", v.title, "x")
+        text = "\n".join(self.e.verify()[1])
+        self.assertIn("same day", text)
+        self.assertIn("duplicate title", text)
+        self.cfg.ignore = ["x"]
+        self.assertEqual(self.e.verify()[1], [])
+
+    def test_post_due_never_posts_twice(self):
+        self.e.schedule("a", at(1))
+        self.clock = at(1)
+        self.e.ig.publish(self.e.store.get("a"))  # a run that died before saving
+        self.e.post_due()
+        self.assertEqual(len(self.e.ig.posts), 1)
+        self.assertEqual(self.saved("a")["status"], "published")
+
+    def test_post_due_does_not_need_youtube(self):
+        self.e.schedule("a", at(1))
+        self.clock = at(1)
+        with mock.patch.object(self.e.yt, "items", side_effect=ReelqueueError("no secrets")):
+            self.assertTrue(self.e.post_due())
+
+    def test_overdue_reels_are_held_not_dumped(self):
+        for i, n in enumerate("abc"):
+            self.e.schedule(n, at(2 + i))
+        self.clock = at(4, 20)
+        self.assertFalse(self.e.post_due())
+        self.assertEqual([self.saved(n)["status"] for n in "abc"], ["held", "held", "published"])
+
+    def test_post_due_holds_when_someone_posted_by_hand(self):
+        self.e.schedule("a", at(1))
+        self.clock = at(1)
+        self.e.ig.posts.append(Item("instagram", at(1, 12), "live", "By hand", "x"))
+        self.assertFalse(self.e.post_due())
+        self.assertEqual(self.saved("a")["status"], "held")
+
+    def test_slipping_past_midnight_does_not_block_the_next_day(self):
+        self.e.schedule("a", at(1, 23))
+        self.e.schedule("b", at(2))
+        self.clock = at(2, 1)
+        self.assertTrue(self.e.post_due())
+        self.clock = at(2)
+        self.assertTrue(self.e.post_due())
+        self.assertEqual(self.saved("b")["status"], "published")
+
+
+class YouTubeApi(unittest.TestCase):
+    def test_move_keeps_other_status_fields(self):
+        cfg = mock.Mock(youtube={})
+        yt = youtube.YouTube(cfg)
+        yt._token, calls = "t", []
+
+        def fake(method, url, token=None, **kw):
+            calls.append((method, kw))
+            return {"items": [{"status": {"privacyStatus": "private", "embeddable": False, "uploadStatus": "processed",
+                                          "selfDeclaredMadeForKids": True}}]}, {}
+        with mock.patch.object(youtube, "request", fake):
+            yt.move("v", at(5))
+        method, kw = calls[1]
+        self.assertEqual((method, kw["params"]), ("PUT", {"part": "status"}))
+        self.assertEqual(kw["body"]["status"], {"privacyStatus": "private", "embeddable": False,
+                                                "selfDeclaredMadeForKids": True, "publishAt": "2030-01-05T13:30:00Z"})
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = cli.main(list(args))
+        return code, out.getvalue()
+
+    def test_demo(self):
+        code, out = self.run_cli("--dry", "demo")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("refused:"), 2)
+
+    def test_init_then_dry_schedule_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_cli("-C", tmp, "init")[0], 0)
+            toml = Path(tmp, "reelqueue.toml")
+            toml.write_text(toml.read_text().replace("check_media = true", "check_media = false"))
+            post = Path(tmp, "reels/example/post.json")
+            for f in ("final.mp4", "cover.png"):
+                (post.parent / f).write_bytes(b"x")
+            before = post.read_text()
+            when = (datetime.now() + timedelta(days=3)).strftime("%Y-%m-%d 19:00")
+            code, out = self.run_cli("--dry", "-C", tmp, "schedule", "example", when)
+            self.assertEqual(code, 0, out)
+            self.assertIn("scheduled", out)
+            self.assertEqual(post.read_text(), before)
+
+    def test_change_is_pushed_and_starts_from_the_remote(self):
+        from reelqueue.gitsync import Git
+        with tempfile.TemporaryDirectory() as tmp:
+            git = lambda d, *a: subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.test", *a],
+                                               check=True, capture_output=True, text=True).stdout
+            t = Path(tmp)
+            git(t, "init", "-q", "--bare", "-b", "main", "hub")
+            for c in ("one", "two"):
+                git(t, "clone", "-q", "hub", c)
+                git(t / c, "config", "user.name", "t")
+                git(t / c, "config", "user.email", "t@example.test")
+                if c == "one":
+                    (t / "one/f").write_text("1")
+                    git(t / c, "add", "f")
+                    git(t / c, "commit", "-qm", "f")
+                    git(t / c, "push", "-qu", "origin", "HEAD:main")
+            (t / "two/g").write_text("2")
+            (t / "two/unrelated").write_text("x")
+            Git(t / "two").save({t / "two/g"}, "g")
+            (t / "one/h").write_text("3")
+            Git(t / "one").save({t / "one/h"}, "h")  # remote moved on: must rebase, not fail
+            self.assertEqual(set(git(t / "hub", "ls-tree", "--name-only", "main").split()), {"f", "g", "h"})
+
+
+if __name__ == "__main__":
+    unittest.main()
