@@ -8,6 +8,16 @@ git_sync = true           # pull before and push after every change, so GitHub A
 adapter = "cloudflare-pages"
 project = "my-reels"      # Cloudflare Pages project; files go under a random path
 # url = "https://my-reels.pages.dev"   # set this if the address differs from the project name
+# overwrite = true        # allow replacing a site reelqueue did not make
+
+[dashboard]               # password-protected insights page; then run `reelqueue dashboard-setup`
+enabled = false
+title = "Reels"
+
+[timer]                   # Cloudflare checks every 5 minutes and starts the posting workflow when a reel is due
+enabled = false
+repo = ""                 # your content repo, "owner/name"
+branch = "main"
 
 [instagram]
 api_version = "v27.0"

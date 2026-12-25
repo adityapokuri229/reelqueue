@@ -153,7 +153,8 @@ def authorise(root: Path):
     client = {"client_id": secret("YT_CLIENT_ID"), "redirect_uri": redirect}
     url = "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(client | {
         "response_type": "code", "access_type": "offline", "prompt": "consent select_account", "state": state,
-        "scope": "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.upload"})
+        "scope": "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.upload "
+                 "https://www.googleapis.com/auth/yt-analytics.readonly"})
     print("Open this link if a browser did not open:\n" + url, flush=True)
     webbrowser.open(url)
     while not got:

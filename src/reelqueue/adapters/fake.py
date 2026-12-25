@@ -7,13 +7,13 @@ from ..rules import Item
 
 class FakeHost:
     def __init__(self):
-        self.online = set()
+        self.online = {}
 
     def urls(self, slug):
         return f"https://example.test/{slug}/reel.mp4", f"https://example.test/{slug}/cover.png"
 
     def deploy(self, reels):
-        self.online = {r.meta["slug"] for r in reels}
+        self.online = {r.meta["slug"]: r.meta["post_at"] for r in reels if r.status == "scheduled"}
 
     def check(self, slug):
         if slug not in self.online:

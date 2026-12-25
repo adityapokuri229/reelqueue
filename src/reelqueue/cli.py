@@ -12,7 +12,7 @@ from .errors import ReelqueueError
 from .gitsync import Git
 from .store import Store
 
-CHANGES = ("schedule", "cancel", "shift", "requeue", "sync", "post-due", "queue")
+CHANGES = ("schedule", "cancel", "shift", "requeue", "sync", "post-due", "queue", "deploy", "dashboard-setup")
 
 
 def table(rows, tz):
@@ -83,6 +83,8 @@ def parser():
     a = s.add_parser("verify", help="read both platforms; exit 1 on clashes or duplicates")
     a.add_argument("--all", action="store_true", help="include posts older than two weeks in the table")
     s.add_parser("sync", help="bring post.json in line with both platforms")
+    s.add_parser("deploy", help="rebuild the hosted site and dashboard")
+    s.add_parser("dashboard-setup", help="set up the dashboard and timer on Cloudflare; run again after changing a secret")
     s.add_parser("post-due", help="(cron) publish one reel that is due")
     s.add_parser("queue", help="(cron) schedule live reels on YouTube")
     return p
@@ -145,6 +147,12 @@ def run(a) -> int:
             e.requeue(a.reel)
         elif a.cmd == "sync":
             e.sync()
+        elif a.cmd == "deploy":
+            host.deploy(list(store.reels.values()))
+        elif a.cmd == "dashboard-setup":
+            if a.dry:
+                raise ReelqueueError("dashboard-setup has no dry run")
+            host.setup(list(store.reels.values()))
         elif a.cmd == "post-due":
             ok = e.post_due()
         elif a.cmd == "queue":

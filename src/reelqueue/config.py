@@ -23,6 +23,8 @@ class Config:
     instagram: dict = field(default_factory=dict)
     youtube: dict = field(default_factory=dict)
     ignore: list = field(default_factory=list)
+    dashboard: dict = field(default_factory=dict)
+    timer: dict = field(default_factory=dict)
 
     @property
     def reels(self) -> Path:
@@ -61,7 +63,8 @@ def load(start: Path) -> Config:
         max_late_hours=raw.get("max_late_hours", 6),
         git_sync=raw.get("git_sync", True),
         hosting=raw.get("hosting", {}), instagram=raw.get("instagram", {}), youtube=raw.get("youtube", {}),
-        ignore=raw.get("verify", {}).get("ignore", []))
+        ignore=raw.get("verify", {}).get("ignore", []),
+        dashboard=raw.get("dashboard", {}), timer=raw.get("timer", {}))
 
 
 def load_env(path: Path):

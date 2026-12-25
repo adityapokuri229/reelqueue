@@ -38,6 +38,24 @@ def problems(reel, probe=True) -> list[str]:
     return out
 
 
+def duration(video) -> float | None:
+    """Seconds, or None if it cannot be read here."""
+    try:
+        return round(float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                                           str(video)], capture_output=True, text=True, check=True).stdout), 1)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return None
+
+
+def thumbnail(cover, out) -> bool:
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(cover), "-vf", "scale=360:-2", "-q:v", "4", str(out)],
+                       check=True, capture_output=True)
+        return True
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
 def youtube_text(reel, cfg) -> tuple[str, str, list[str]]:
     """(title, description, tags), within YouTube's limits."""
     opts, m = cfg.youtube, reel.meta

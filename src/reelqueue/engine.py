@@ -207,7 +207,7 @@ class Engine:
             raise ReelqueueError("YouTube is turned off in reelqueue.toml")
 
     def _deploy(self):
-        self.host.deploy([r for r in self.store.reels.values() if r.status == "scheduled"])
+        self.host.deploy(list(self.store.reels.values()))
 
     def _upload(self, reel, at):
         title, desc, tags = media.youtube_text(reel, self.cfg)
@@ -312,6 +312,11 @@ class Engine:
                     r.meta["allow_same_day"] = sorted({*r.meta.get("allow_same_day", []), p})
                 self.store.save(r)
                 self.log(f"{n}: {p} {self.fmt(upcoming[n].at)} -> {self.fmt(at)}")
+        if "instagram" in plans:
+            try:
+                self._deploy()  # the timer and dashboard read the times from the site
+            except ReelqueueError as e:
+                self.log(f"warning: moved, but the site still shows the old times (run `deploy`): {e}")
 
     def _move_videos(self, upcoming, new, days):
         """Furthest first, so no two Shorts ever share a day midway. Puts everything back on failure."""

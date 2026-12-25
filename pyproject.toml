@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reelqueue"
-version = "0.1.0"
+version = "0.2.0"
 description = "Schedule Instagram Reels and mirror them to YouTube Shorts, with guardrails against double posting."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,4 +18,4 @@ reelqueue = "reelqueue.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-reelqueue = ["templates/*"]
+reelqueue = ["templates/*", "site/*", "site/functions/*", "site/functions/api/*"]

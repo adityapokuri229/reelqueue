@@ -27,6 +27,10 @@ reels/launch/                 schedule            every 15 min            daily
 
 `post.json` needs a `caption`; `hashtags`, `youtube_title` and `youtube_caption` are optional. reelqueue fills in the rest.
 
+Two optional parts run on Cloudflare: a password-protected insights dashboard, and a timer that starts the posting job within five minutes of a reel falling due.
+
+![Dashboard with demo data](docs/dashboard.png)
+
 ## Commands
 
 | Command | What it does |
@@ -39,6 +43,8 @@ reels/launch/                 schedule            every 15 min            daily
 | `list` | Every reel, from local files |
 | `verify` | Read both platforms. Exits 1 on clashes, duplicate titles, missed or missing posts |
 | `sync` | Copy what the platforms say into `post.json` |
+| `deploy` | Rebuild the hosted site and dashboard, for example after editing a draft's caption |
+| `dashboard-setup` | Set up the dashboard and timer. Run again after changing a secret |
 | `post-due`, `queue` | Run by the workflows |
 
 Put `--dry` before any command to see its effect without saving or sending: `reelqueue --dry shift launch`. A dry run uses only local files. It cannot see posts made outside reelqueue, so use `verify` for the real state.
@@ -101,9 +107,31 @@ Files are capped at 25 MB each. They sit at an unguessable address, but anyone w
 
 Add the five values from `.env` as repository secrets, and push. Notes:
 
-- Running every 15 minutes uses about 2,900 Actions minutes a month. Private repos on the free plan get 2,000, so use a longer interval or an outside timer that triggers the workflow.
-- GitHub sometimes starts scheduled runs late. Expect a reel within the hour, not on the minute.
+- Running every 15 minutes uses about 2,900 Actions minutes a month, and private repos on the free plan get 2,000. GitHub also starts scheduled runs late at times. The timer below fixes both.
 - The daily YouTube job runs in UTC. Set it after your usual Instagram time.
+
+### 6. Dashboard and timer (optional)
+
+Each can be turned on without the other, in `reelqueue.toml`:
+
+```toml
+[dashboard]
+enabled = true
+title = "My reels"
+
+[timer]
+enabled = true
+repo = "you/your-content-repo"
+```
+
+1. **Dashboard:** put a `DASH_PASSWORD` of at least 12 characters in `.env`. For YouTube watch time, enable the YouTube Analytics API in Google Cloud.
+2. **Timer:** create a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens) for the content repo only, with **Actions: read and write**, and put it in `.env` as `GH_DISPATCH_TOKEN`.
+3. Install `ffmpeg` so the dashboard gets thumbnails and watch percentages.
+4. Run `reelqueue dashboard-setup`. It sends these secrets to your own Cloudflare account, and the dashboard opens at your Pages address.
+
+The timer does not post by itself. It starts `post-due.yml`, so every guardrail still applies. It tries when a reel falls due, then 15 and 60 minutes later. Keep a slow schedule in the workflow as a backup, such as `40 * * * *`, because the GitHub token expires.
+
+The dashboard reads live numbers on every load. The list of drafts and captions is as of the last deploy. `due.json` on the site is public and holds only upcoming post times.
 
 ## Adding a platform or host
 
@@ -116,7 +144,8 @@ Optional: `integrations/claude/SKILL.md` teaches Claude to run `verify` around e
 ## Limits
 
 - Instagram's API cannot delete a live reel; do that in the app.
-- Only the latest 100 Instagram posts are checked.
+- Only the latest 100 Instagram posts are checked. The dashboard shows the latest 40 on Instagram and 50 on YouTube, to stay within Cloudflare's free plan.
+- A deploy replaces the whole Pages site, so give reelqueue its own project. It refuses to overwrite a site it did not make.
 - Shorts that reelqueue did not upload block their day but are never moved.
 
 ## Development

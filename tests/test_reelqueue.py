@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from reelqueue import cli, rules
 from reelqueue.adapters import youtube
+from reelqueue.adapters.cloudflare import CloudflarePages
 from reelqueue.adapters.fake import FakeHost, FakeInstagram, FakeYouTube
 from reelqueue.config import Config
 from reelqueue.engine import Engine
@@ -220,6 +222,8 @@ class Flow(unittest.TestCase):
             self.e.schedule(n, at(2 + i))
         self.e.shift("b", 2)
         self.assertEqual([self.e.store.get(n).ig_time.day for n in "abc"], [2, 5, 6])
+        hosted = sorted(datetime.fromisoformat(t).day for t in self.e.host.online.values())
+        self.assertEqual(hosted, [2, 5, 6])  # the timer reads the hosted times
 
     def test_verify_flags_clash_and_duplicate(self):
         self.post("a")
@@ -286,6 +290,64 @@ class YouTubeApi(unittest.TestCase):
         self.assertEqual((method, kw["params"]), ("PUT", {"part": "status"}))
         self.assertEqual(kw["body"]["status"], {"privacyStatus": "private", "embeddable": False,
                                                 "selfDeclaredMadeForKids": True, "publishAt": "2030-01-05T13:30:00Z"})
+
+
+class Pages(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = Config(root=self.root, timezone=TZ, hosting={"project": "p"}, dashboard={"enabled": True})
+        for n, status in (("a", "scheduled"), ("b", "draft")):
+            d = self.cfg.reels / n
+            d.mkdir(parents=True)
+            (d / "final.mp4").write_bytes(b"x")
+            (d / "cover.png").write_bytes(b"x")
+            (d / "post.json").write_text(json.dumps({"caption": n, "status": status, "slug": "s" + n, "post_at": at(5).isoformat()}))
+        self.reels = list(Store(self.cfg.reels).reels.values())
+
+    def build(self):
+        out = Path(tempfile.mkdtemp(dir=self.root))
+        CloudflarePages(self.cfg).build(self.reels, out)
+        return out
+
+    def test_public_file_holds_only_times_of_scheduled_reels(self):
+        out = self.build()
+        self.assertEqual(json.loads((out / "out/due.json").read_text()), {"reelqueue": 1, "due": [at(5).isoformat()]})
+        self.assertTrue((out / "out/sa/reel.mp4").exists())
+        self.assertFalse((out / "out/sb").exists())
+        self.assertTrue((out / "functions/_middleware.js").exists())
+        self.assertEqual(len(json.loads((out / "out/data.json").read_text())["reels"]), 2)
+
+    def test_nothing_private_is_deployed_without_the_dashboard(self):
+        self.cfg.dashboard = {}
+        self.assertFalse((self.build() / "out/data.json").exists())
+
+    def test_missing_file_stops_the_deploy(self):
+        self.reels[0].video.unlink()
+        with self.assertRaises(ReelqueueError):
+            self.build()
+
+    def test_refuses_to_replace_someone_elses_site(self):
+        host = CloudflarePages(self.cfg)
+        for pages, ok in (({"/due.json": (200, b'{"reelqueue": 1}')}, True), ({}, True), ({"/": (200, b"")}, False),
+                          ({"/due.json": (401, b"")}, False)):
+            with mock.patch.object(host, "_fetch", lambda p: pages.get(p, (404, b""))):
+                if ok:
+                    host._guard_foreign_site()
+                else:
+                    self.assertRaises(ReelqueueError, host._guard_foreign_site)
+
+
+class Timer(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_fires_when_due_and_retries_twice(self):
+        src = (Path(youtube.__file__).parents[1] / "site/worker.js").read_text()
+        out = subprocess.run(["node", "--input-type=module", "-e", src + """
+            const d = "2030-01-01T19:00:00+05:30", hits = [];
+            for (let m = -10; m < 2880; m += 5) if (shouldFire(d, Date.parse(d) + m * 60000)) hits.push(m);
+            console.log(JSON.stringify(hits));"""], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [0, 15, 60])
 
 
 class Cli(unittest.TestCase):

@@ -1,7 +1,8 @@
 name: Post due reels
 on:
   schedule:
-    - cron: "*/15 * * * *"  # GitHub can start late or skip a run; the next run catches up
+    - cron: "*/15 * * * *"  # GitHub can start late or skip a run; the next run catches up.
+    # With the Cloudflare timer on, "40 * * * *" is enough as a backup
   workflow_dispatch:
 permissions:
   contents: write
@@ -20,7 +21,7 @@ jobs:
           sparse-checkout: |
             /reelqueue.toml
             post.json
-      - run: pipx install "git+https://github.com/adityapokuri229/reelqueue@v0.1.0"
+      - run: pipx install "git+https://github.com/adityapokuri229/reelqueue@v0.2.0"
       - run: |
           git config user.name "reelqueue"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
