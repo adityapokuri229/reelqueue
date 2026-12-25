@@ -21,7 +21,7 @@ jobs:
           sparse-checkout: |
             /reelqueue.toml
             post.json
-      - run: pipx install "git+https://github.com/adityapokuri229/reelqueue@v0.3.0"
+      - run: pipx install "git+https://github.com/adityapokuri229/reelqueue@v0.3.1"
       - run: |
           git config user.name "reelqueue"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

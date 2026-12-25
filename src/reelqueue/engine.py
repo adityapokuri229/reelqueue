@@ -157,7 +157,8 @@ class Engine:
         """Book a reel at `at` on each platform. Everything is checked on all of them before anything changes."""
         reel, platforms = self.store.get(name), self._pick(platforms)
         self._guard_time(at)
-        bad = media.problems(reel, self.cfg.check_media, platforms)
+        bad = media.problems(reel, self.cfg.check_media, platforms,
+                             self.cfg.instagram.get("max_hashtags", 5))
         if bad:
             raise ReelqueueError(f"{name} is not ready:\n  - " + "\n  - ".join(bad))
         items = self.sync(platforms)

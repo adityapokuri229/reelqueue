@@ -22,6 +22,7 @@ branch = "main"
 
 [instagram]
 api_version = "v27.0"
+max_hashtags = 5          # a reel with more is refused before anything is booked
 
 [youtube]
 category_id = "22"        # 22 People & Blogs, 27 Education, 24 Entertainment

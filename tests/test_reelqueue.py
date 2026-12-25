@@ -89,6 +89,17 @@ class Flow(unittest.TestCase):
         self.assertEqual({i.platform for i in self.e.board() if i.reel == "a"}, {"instagram", "youtube"})
         self.assertEqual(self.e.verify()[1], [])
 
+    def test_too_many_hashtags_stops_instagram_only(self):
+        self.e.store.get("a").meta["hashtags"] = ["#t"] * 5
+        self.e.store.get("b").meta["hashtags"] = ["#t"] * 6
+        self.e.schedule("a", at(2), ("instagram",))
+        with self.assertRaisesRegex(ReelqueueError, "6 hashtags"):
+            self.e.schedule("b", at(3))
+        self.assertFalse([i for i in self.e.board() if i.reel == "b"])
+        self.e.schedule("b", at(3), ("youtube",))
+        self.cfg.instagram["max_hashtags"] = 6
+        self.e.schedule("b", at(3), ("instagram",))
+
     def test_schedule_on_one_platform_leaves_the_other_alone(self):
         self.e.schedule("a", at(2), ("instagram",))
         self.assertEqual(self.e.yt.videos, {})

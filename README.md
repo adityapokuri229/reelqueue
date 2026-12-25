@@ -27,7 +27,7 @@ reels/launch/          schedule "2030-01-31 19:00"
 
 Instagram has no scheduling in its API, which is why it needs hosting and a scheduled job. If you only use YouTube, you need neither.
 
-`post.json` needs a `caption`; `hashtags`, `youtube_title` and `youtube_caption` are optional. reelqueue fills in the rest.
+`post.json` needs a `caption`; `hashtags`, `youtube_title` and `youtube_caption` are optional. Instagram reels may have up to 5 hashtags; change `max_hashtags` in `reelqueue.toml` if Instagram's limit changes. reelqueue fills in the rest.
 
 Two optional parts run on Cloudflare: a password-protected insights dashboard, and a timer that starts the posting job within five minutes of a reel falling due.
 
