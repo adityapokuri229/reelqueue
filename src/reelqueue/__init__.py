@@ -1,1 +1,1 @@
-"""Schedule Instagram Reels and mirror them to YouTube Shorts."""
+"""Schedule short videos to Instagram Reels, YouTube Shorts or both."""

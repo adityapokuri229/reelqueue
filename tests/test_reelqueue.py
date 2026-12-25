@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -28,9 +28,6 @@ def at(day, hour=19):
 
 
 class Rules(unittest.TestCase):
-    def test_next_slot_skips_taken_days(self):
-        self.assertEqual(rules.next_slot(date(2030, 1, 8), {date(2030, 1, 8), date(2030, 1, 9)}, time(19), TZ), at(10))
-
     def test_shift_moves_later_days_only(self):
         t = {"a": at(1), "b": at(2), "c": at(5)}
         self.assertEqual(rules.shift(t, "b", 1, TZ), {"b": at(3), "c": at(6)})
@@ -79,98 +76,111 @@ class Flow(unittest.TestCase):
     def saved(self, n):
         return json.loads((self.cfg.reels / n / "post.json").read_text())
 
-    def post(self, *names):
-        """Post each on Instagram, one a day from the 1st."""
+    def book(self, *names, platforms=("youtube",)):
+        """Book each a day apart, from the 2nd."""
         for i, n in enumerate(names):
-            self.clock = at(1 + i, 9)
-            self.e.schedule(n, at(1 + i))
-            self.clock = at(1 + i, 19)
-            self.assertTrue(self.e.post_due())
+            self.e.schedule(n, at(2 + i), platforms)
 
     def days(self):
         return {i.reel or i.id: i.at.astimezone(TZ).day for i in self.e._youtube()}
 
-    def test_schedule_refuses_taken_day(self):
+    def test_schedule_books_every_platform_in_use(self):
         self.e.schedule("a", at(2))
-        with self.assertRaises(Clash):
-            self.e.schedule("b", at(2, 10))
-        self.assertNotIn("post_at", self.saved("b"))
-        self.e.schedule("b", at(2, 10), allow=True)
+        self.assertEqual({i.platform for i in self.e.board() if i.reel == "a"}, {"instagram", "youtube"})
         self.assertEqual(self.e.verify()[1], [])
 
-    def test_schedule_sees_posts_made_outside_the_tool(self):
-        self.e.yt.videos["x"] = Item("youtube", at(3, 8), "scheduled", "By hand", "x")
-        with self.assertRaises(Clash):
-            self.e.schedule("a", at(3), "youtube")
+    def test_schedule_on_one_platform_leaves_the_other_alone(self):
+        self.e.schedule("a", at(2), ("instagram",))
+        self.assertEqual(self.e.yt.videos, {})
+        self.e.schedule("b", at(3), ("youtube",))
+        self.assertEqual(self.saved("b").get("status", "draft"), "draft")
+        self.e.schedule("a", at(5), ("youtube",))  # a different time per platform
+        self.assertEqual((self.e.store.get("a").ig_time, self.e.store.get("a").yt_time), (at(2), at(5)))
 
-    def test_failed_hosting_leaves_reel_a_draft(self):
+    def test_single_platform_setup_never_calls_the_other(self):
+        self.cfg.platforms = ("youtube",)
+        self.e.host = None
+        with mock.patch.object(self.e.ig, "live", side_effect=AssertionError("Instagram was called")):
+            self.book("a", "b")
+            self.e.shift("a", 1)
+            self.e.cancel("a")
+            self.assertEqual(self.e.verify()[1], [])
+            with self.assertRaises(ReelqueueError):
+                self.e.schedule("c", at(8), ("instagram",))
+        self.cfg.platforms = ("instagram",)
+        self.e.host = FakeHost()
+        with mock.patch.object(self.e.yt, "items", side_effect=AssertionError("YouTube was called")):
+            self.e.schedule("d", at(9))
+            self.assertEqual(self.e.verify()[1], [])
+
+    def test_clash_on_one_platform_changes_neither(self):
+        self.e.yt.videos["x"] = Item("youtube", at(2, 8), "scheduled", "By hand", "x")
+        with self.assertRaises(Clash):
+            self.e.schedule("a", at(2))
+        self.assertNotIn("post_at", self.saved("a"))
+        self.assertEqual(self.e.host.online, {})
+        self.e.schedule("a", at(2), allow=True)
+        self.assertEqual(self.e.verify()[1], [])
+
+    def test_youtube_failure_keeps_instagram_and_can_be_finished(self):
+        with mock.patch.object(self.e.yt, "upload", side_effect=QuotaReached("full")):
+            with self.assertRaisesRegex(ReelqueueError, "booked on Instagram"):
+                self.e.schedule("a", at(2))
+        self.assertEqual(self.saved("a")["status"], "scheduled")
+        self.assertNotIn("youtube", self.saved("a"))
+        self.e.schedule("a", at(2), ("youtube",))
+        self.assertEqual(self.days(), {"a": 2})
+
+    def test_failed_hosting_changes_nothing(self):
         with mock.patch.object(self.e.host, "check", side_effect=ReelqueueError("offline")), self.assertRaises(ReelqueueError):
             self.e.schedule("a", at(2))
         self.assertEqual(self.e.store.get("a").status, "draft")
+        self.assertEqual(self.e.yt.videos, {})
 
-    def test_queue_follows_instagram_order(self):
-        self.post("c", "a", "b")
-        self.e.queue()
-        self.assertEqual(self.days(), {"c": 4, "a": 5, "b": 6})
-        self.e.queue()
-        self.assertEqual(len(self.e.yt.videos), 3)
-
-    def test_queue_skips_day_filled_by_hand(self):
-        self.post("a")
-        self.e.yt.videos["x"] = Item("youtube", at(2, 8), "scheduled", "By hand", "x")
-        self.e.queue()
-        self.assertEqual(self.days()["a"], 3)
-
-    def test_adding_to_a_day_the_queue_filled_is_refused(self):
-        self.post("a")
-        self.e.queue()
-        with self.assertRaises(Clash):
-            self.e.schedule("b", at(2, 12), "youtube")
-
-    def test_unsaved_upload_is_adopted(self):
-        self.post("a")
-        self.e.queue()
-        r = self.e.store.get("a")
-        del r.meta["youtube"]
-        self.e.queue()
+    def test_unsaved_upload_is_not_uploaded_twice(self):
+        self.book("a")
+        del self.e.store.get("a").meta["youtube"]  # a run that died before saving
+        with self.assertRaisesRegex(ReelqueueError, "already has a video"):
+            self.e.schedule("a", at(5), ("youtube",))
         self.assertEqual(len(self.e.yt.videos), 1)
-        self.assertEqual(self.saved("a")["youtube"]["id"], "yt-1")
 
-    def test_two_reels_with_one_title_are_not_mixed_up(self):
+    def test_two_reels_with_one_title_are_refused(self):
         self.add("f", youtube_title="Reel a")
         self.e.store.reload()
-        self.post("a", "f")
-        self.assertFalse(self.e.queue())
-        self.assertNotIn("youtube", self.saved("f"))
+        self.book("a")
+        with self.assertRaisesRegex(ReelqueueError, "youtube_title"):
+            self.e.schedule("f", at(5), ("youtube",))
 
-    def test_quota_stops_cleanly(self):
-        self.post("a")
-        with mock.patch.object(self.e.yt, "upload", side_effect=QuotaReached("full")):
-            self.assertTrue(self.e.queue())
-        self.assertNotIn("youtube", self.saved("a"))
-
-    def test_cancel_deletes_and_never_reuploads(self):
-        self.post("a")
-        self.e.queue()
-        self.e.cancel("a")
-        self.e.queue()
-        self.assertEqual(self.e.yt.videos, {})
-        self.assertTrue(self.saved("a")["youtube"]["deleted"])
-        self.e.requeue("a")
-        self.e.queue()
+    def test_reschedule_moves_both_without_a_second_upload(self):
+        self.e.schedule("a", at(2))
+        self.e.schedule("a", at(9))
+        self.assertEqual(self.days(), {"a": 9})
+        self.assertEqual(self.e.store.get("a").ig_time, at(9))
         self.assertEqual(len(self.e.yt.videos), 1)
 
-    def test_deleted_by_hand_is_not_reuploaded(self):
-        self.post("a")
-        self.e.queue()
-        self.e.yt.videos.clear()
-        self.e.queue()
+    def test_cancel_then_book_again_leaves_one_copy(self):
+        self.e.schedule("a", at(2))
+        self.e.cancel("a")
+        self.assertEqual((self.e.yt.videos, self.e.host.online), ({}, {}))
+        self.assertEqual(self.saved("a")["status"], "draft")
+        self.e.schedule("a", at(3))
+        self.assertEqual(self.days(), {"a": 3})
+
+    def test_cancel_one_platform(self):
+        self.e.schedule("a", at(2))
+        self.e.cancel("a", ("youtube",))
         self.assertEqual(self.e.yt.videos, {})
+        self.assertEqual(self.saved("a")["status"], "scheduled")
+
+    def test_deleted_by_hand_is_reported(self):
+        self.book("a")
+        self.e.yt.videos.clear()
         self.assertIn("missing", self.e.verify()[1][0])
+        self.e.cancel("a")
+        self.assertEqual(self.e.verify()[1], [])
 
     def test_cancel_asks_and_protects_public_videos(self):
-        self.post("a")
-        self.e.queue()
+        self.book("a")
         self.e.confirm = lambda q: False
         with self.assertRaises(ReelqueueError):
             self.e.cancel("a")
@@ -182,22 +192,20 @@ class Flow(unittest.TestCase):
         self.e.cancel("a", delete_public=True)
         self.assertEqual(self.e.yt.videos, {})
 
-    def test_reschedule_moves_instead_of_uploading_again(self):
-        self.post("a")
-        self.e.queue()
-        self.e.schedule("a", at(9), "youtube")
-        self.assertEqual(self.days(), {"a": 9})
+    def test_shift_moves_both_platforms(self):
+        self.book("a", "b", platforms=None)
+        self.e.shift("a", 1)
+        self.assertEqual(self.days(), {"a": 3, "b": 4})
+        self.assertEqual([self.e.store.get(n).ig_time.day for n in "ab"], [3, 4])
 
     def test_shift_moves_every_later_short(self):
-        self.post("a", "b", "c")
-        self.e.queue()
+        self.book("a", "b", "c")
         self.e.shift("b", 1)
-        self.assertEqual(self.days(), {"a": 4, "b": 6, "c": 7})
-        self.assertEqual(datetime.fromisoformat(self.saved("c")["youtube"]["publish_at"]), at(7))
+        self.assertEqual(self.days(), {"a": 2, "b": 4, "c": 5})
+        self.assertEqual(datetime.fromisoformat(self.saved("c")["youtube"]["publish_at"]), at(5))
 
     def test_shift_rolls_back_on_failure(self):
-        self.post("a", "b", "c")
-        self.e.queue()
+        self.book("a", "b", "c")
         before, real = self.days(), self.e.yt.move
         bad = next(i.id for i in self.e._youtube() if i.reel == "a")
 
@@ -210,24 +218,21 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.days(), before)
 
     def test_shift_refuses_to_land_on_untracked_video(self):
-        self.post("a")
-        self.e.queue()
+        self.book("a")
         self.e.yt.videos["x"] = Item("youtube", at(3), "scheduled", "By hand", "x")
         with self.assertRaises(Clash):
             self.e.shift("a", 1)
         self.assertEqual(self.days()["a"], 2)
 
     def test_shift_instagram(self):
-        for i, n in enumerate("abc"):
-            self.e.schedule(n, at(2 + i))
+        self.book("a", "b", "c", platforms=("instagram",))
         self.e.shift("b", 2)
         self.assertEqual([self.e.store.get(n).ig_time.day for n in "abc"], [2, 5, 6])
         hosted = sorted(datetime.fromisoformat(t).day for t in self.e.host.online.values())
         self.assertEqual(hosted, [2, 5, 6])  # the timer reads the hosted times
 
     def test_verify_flags_clash_and_duplicate(self):
-        self.post("a")
-        self.e.queue()
+        self.book("a")
         v = self.e.yt.videos["yt-1"]
         self.e.yt.videos["x"] = Item("youtube", v.at, "scheduled", v.title, "x")
         text = "\n".join(self.e.verify()[1])
@@ -251,8 +256,7 @@ class Flow(unittest.TestCase):
             self.assertTrue(self.e.post_due())
 
     def test_overdue_reels_are_held_not_dumped(self):
-        for i, n in enumerate("abc"):
-            self.e.schedule(n, at(2 + i))
+        self.book("a", "b", "c", platforms=("instagram",))
         self.clock = at(4, 20)
         self.assertFalse(self.e.post_due())
         self.assertEqual([self.saved(n)["status"] for n in "abc"], ["held", "held", "published"])
@@ -360,7 +364,7 @@ class Cli(unittest.TestCase):
     def test_demo(self):
         code, out = self.run_cli("--dry", "demo")
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.count("refused:"), 2)
+        self.assertEqual(out.count("refused:"), 1)
 
     def test_init_then_dry_schedule_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -376,6 +380,13 @@ class Cli(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("scheduled", out)
             self.assertEqual(post.read_text(), before)
+
+    def test_init_for_youtube_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_cli("-C", tmp, "init", "--platform", "youtube")
+            self.assertIn('platforms = ["youtube"]', Path(tmp, "reelqueue.toml").read_text())
+            self.assertFalse(Path(tmp, ".github").exists())
+            self.assertEqual(self.run_cli("--dry", "-C", tmp, "verify")[0], 0)
 
     def test_change_is_pushed_and_starts_from_the_remote(self):
         from reelqueue.gitsync import Git

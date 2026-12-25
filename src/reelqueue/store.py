@@ -29,6 +29,7 @@ class Reel:
 
     @property
     def status(self) -> str:
+        """Where the reel stands on Instagram. YouTube keeps its own state under `youtube`."""
         return self.meta.get("status", "draft")
 
     @property
@@ -50,7 +51,7 @@ class Reel:
     @property
     def yt_time(self) -> datetime | None:
         s = self.yt.get("publish_at") or self.yt.get("published_at")
-        return parse_time(s) if s and not self.yt.get("deleted") else None
+        return parse_time(s) if s else None
 
     def allows_same_day(self, platform: str) -> bool:
         return platform in self.meta.get("allow_same_day", [])

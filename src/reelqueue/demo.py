@@ -1,7 +1,7 @@
 """A week of posting in a temporary folder, with fake platforms and a fake clock."""
 import json
 import tempfile
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -37,26 +37,20 @@ def run(show):
             else:
                 raise AssertionError("the guard did not fire")
 
-        step("Schedule three reels, one a day")
-        for n in range(1, 4):
+        step("Book two reels on both platforms, and one on YouTube only")
+        for n in (1, 2):
             e.schedule(f"reel-{n}", datetime(2030, 1, 6 + n, 19, tzinfo=tz))
+        e.schedule("reel-3", datetime(2030, 1, 9, 12, tzinfo=tz), ("youtube",))
         step("Try to add a fourth on a day that is taken")
-        refused(e.schedule, "reel-4", datetime(2030, 1, 8, 18, tzinfo=tz))
-        step("Three days pass: the 15-minute cron posts to Instagram, then the queue fills YouTube")
-        end = clock["now"] + timedelta(days=2, hours=11)
-        while clock["now"] < end:
-            clock["now"] += timedelta(minutes=15)
-            due = [r for r in e.store.reels.values() if r.status == "scheduled" and r.ig_time <= now()]
-            if due:
-                e.post_due()
-        e.queue()
+        refused(e.schedule, "reel-4", datetime(2030, 1, 8, 9, tzinfo=tz))
+        step("That evening the first reel goes out on both")
+        clock["now"] = datetime(2030, 1, 7, 19, 5, tzinfo=tz)
+        e.post_due()
         show(e)
-        step("Add a Short by hand on a day the queue already filled (the original incident)")
-        refused(e.schedule, "reel-4", datetime(2030, 1, 11, 12, tzinfo=tz), "youtube")
-        step("Shift the second Short by a day: every later one moves too")
-        e.shift("reel-2", 1, ("youtube",))
-        step("Cancel the last one, then run the queue again: it is not re-uploaded")
-        e.cancel("reel-3")
-        e.queue()
+        step("Shift the second reel by a day: later ones move too, on each platform")
+        e.shift("reel-2", 1)
+        step("Cancel it, then book it again: the old video is gone, so there is no duplicate")
+        e.cancel("reel-2")
+        e.schedule("reel-2", datetime(2030, 1, 12, 19, tzinfo=tz))
         step("Final state")
         assert not show(e), "the demo should end with no problems"

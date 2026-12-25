@@ -71,7 +71,7 @@ class CloudflarePages:
         (out / "thumbs").mkdir()
         (out / "data.json").write_text(json.dumps({
             "title": self.cfg.dashboard.get("title", "Reels"), "timezone": str(self.cfg.timezone),
-            "youtube": self.cfg.youtube_enabled,
+            "platforms": self.cfg.platforms,
             "reels": [self._entry(r, out / "thumbs" / f"{n}.jpg") for n, r in enumerate(reels)]}, ensure_ascii=False),
             encoding="utf-8")
 
@@ -82,7 +82,7 @@ class CloudflarePages:
                 "media_id": m.get("media_id"), "duration": media.duration(reel.video),
                 "thumb": f"/thumbs/{thumb.name}" if media.thumbnail(reel.cover, thumb) else None,
                 "youtube_title": media.youtube_text(reel, self.cfg)[0],
-                "youtube": {k: reel.yt.get(k) for k in ("id", "deleted")} if reel.yt else None}
+                "youtube": {"id": reel.yt["id"]} if reel.yt.get("id") else None}
 
     def _guard_foreign_site(self):
         """Never wipe a site that something else put on this project."""
@@ -126,10 +126,14 @@ class CloudflarePages:
         """Deploy the worker, send the secrets to Cloudflare, deploy the site."""
         if not self.dashboard and not self.cfg.timer.get("enabled"):
             raise ReelqueueError("turn on [dashboard] or [timer] in reelqueue.toml first")
+        if self.cfg.timer.get("enabled") and "instagram" not in self.cfg.platforms:
+            raise ReelqueueError("the timer is only for Instagram; YouTube publishes on time by itself")
         site_secrets = {}
         if self.dashboard:
-            names = ["DASH_PASSWORD", "IG_ACCESS_TOKEN", "IG_USER_ID"]
-            if self.cfg.youtube_enabled:
+            names = ["DASH_PASSWORD"]
+            if "instagram" in self.cfg.platforms:
+                names += ["IG_ACCESS_TOKEN", "IG_USER_ID"]
+            if "youtube" in self.cfg.platforms:
                 names += ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"]
             site_secrets = {n: secret(n) for n in names}
             if len(site_secrets["DASH_PASSWORD"]) < 12:

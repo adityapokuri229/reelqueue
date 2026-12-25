@@ -66,7 +66,7 @@ const pct = (a, b) => b ? 100 * a / b : null;
 const share = (v, d = 1) => v == null ? "–" : v.toFixed(d) + "%";
 const norm = (s) => (s || "").split(/\s+/).filter(Boolean).join(" ").toLowerCase();
 const sum = (list, f) => list.reduce((s, x) => s + (f(x) || 0), 0);
-let site = { timezone: "UTC", reels: [] };
+let site = { timezone: "UTC", reels: [], platforms: [] };
 const status = { ig: "Loading…", yt: "Loading…" };
 const when = (t) => new Date(t).toLocaleString(undefined, { timeZone: site.timezone, weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const ago = (t) => { const h = (Date.now() - new Date(t)) / 36e5; return h < 1 ? Math.max(0, Math.round(h * 60)) + "m ago" : h < 48 ? Math.round(h) + "h ago" : Math.round(h / 24) + "d ago"; };
@@ -114,7 +114,7 @@ async function instagram() {
       num(i.views), num(i.reach), num(i.likes), num(i.comments), num(i.shares), num(i.saved), s == null ? "–" : s.toFixed(1) + "s",
       [share(w, 0), tone(w, 40, 25)], [share(sr), tone(sr, 1)], [share(vr), tone(vr, 1)]];
   }), "Nothing posted yet.") + `<p class="note">Green: watched 40% or more, shares or saves 1% of reach or more. Red: watched under 25%. Instagram's numbers can lag by an hour or more.</p>`;
-  html += cards("Drafts", waiting.filter((r) => r.status === "draft"), "No drafts.");
+  html += cards("Not on Instagram", waiting.filter((r) => r.status === "draft"), "Every reel is on Instagram or scheduled.");
   $("ig").innerHTML = html;
   status.ig = live ? "Updated " + when(live.at) : "Instagram stats failed";
 }
@@ -136,7 +136,7 @@ async function youtube() {
         [esc(v.privacy), v.privacy === "public" ? "" : "bad"], num(v.views), num(v.likes), num(v.comments), [share(l), tone(l, 4)],
         w ? Math.round(w.seconds) + "s" : "–", [share(w?.percent, 0), tone(w?.percent, 70, 40)], num(w?.minutes), num(w?.subs)];
     }), "Nothing posted yet.") + `<p class="note">Green: watched 70% or more, likes 4% of views or more. Red: watched under 40%. Watch time lags by a day or two.</p>`
-    + cards("Not on YouTube yet", site.reels.filter((r) => !there.has(r.name) && !r.youtube?.deleted), "Every reel is on YouTube.");
+    + cards("Not on YouTube", site.reels.filter((r) => !there.has(r.name)), "Every reel is on YouTube or scheduled.");
   status.yt = `${y.channel.title} · updated ${when(y.at)}`;
 }
 
@@ -153,9 +153,10 @@ async function load() {
   status.ig = status.yt = "Loading…"; show(tab);
   try { site = await get("/data.json"); } catch (e) { $("ig").innerHTML = failed("the reel list", e); return; }
   $("title").textContent = document.title = site.title;
-  document.querySelector(".tabs").hidden = !site.youtube;
-  if (!site.youtube) tab = "ig";
-  await Promise.all([instagram().then(() => show(tab)), site.youtube && youtube().then(() => show(tab))]);
+  const on = { ig: site.platforms.includes("instagram"), yt: site.platforms.includes("youtube") };
+  document.querySelector(".tabs").hidden = !(on.ig && on.yt); // one platform needs no tabs
+  show(on[tab] ? tab : on.ig ? "ig" : "yt");
+  await Promise.all([on.ig && instagram().then(() => show(tab)), on.yt && youtube().then(() => show(tab))]);
 }
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => show(b.dataset.tab);
 $("refresh").onclick = load;

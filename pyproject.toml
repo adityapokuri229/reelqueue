@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reelqueue"
-version = "0.2.0"
-description = "Schedule Instagram Reels and mirror them to YouTube Shorts, with guardrails against double posting."
+version = "0.3.0"
+description = "Schedule short videos to Instagram Reels, YouTube Shorts or both, with guardrails against double posting."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

@@ -1,7 +1,7 @@
 """The scheduling rules. Pure functions: no network, no files."""
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
 
 @dataclass
@@ -23,14 +23,6 @@ def norm(title: str) -> str:
 def on_day(items: list[Item], platform: str, day: date, tz, ignore_reel: str = "", ignore_id: str = "") -> list[Item]:
     return [i for i in items if i.platform == platform and i.at and i.at.astimezone(tz).date() == day
             and not (ignore_reel and i.reel == ignore_reel) and not (ignore_id and i.id == ignore_id)]
-
-
-def next_slot(earliest: date, taken: set[date], slot: time, tz) -> datetime:
-    """First day from `earliest` on that has nothing yet."""
-    day = earliest
-    while day in taken:
-        day += timedelta(days=1)
-    return datetime.combine(day, slot, tzinfo=tz)
 
 
 def move_days(at: datetime, days: int, tz) -> datetime:

@@ -6,6 +6,8 @@ from ..rules import Item
 
 
 class FakeHost:
+    dashboard = False
+
     def __init__(self):
         self.online = {}
 

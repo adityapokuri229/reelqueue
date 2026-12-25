@@ -4,7 +4,8 @@ from ..errors import ReelqueueError
 
 
 def build(cfg):
-    """The real (hosting, instagram, youtube) adapters for this config."""
+    """The real (hosting, instagram, youtube) adapters. Hosting is None when nothing needs it:
+    YouTube takes the file directly, only Instagram and the dashboard need a site."""
     from .cloudflare import CloudflarePages
     from .instagram import Instagram
     from .youtube import YouTube
@@ -12,4 +13,5 @@ def build(cfg):
     kind = cfg.hosting.get("adapter", "cloudflare-pages")
     if kind not in hosts:
         raise ReelqueueError(f"unknown hosting adapter {kind!r}; available: {', '.join(hosts)}")
-    return hosts[kind](cfg), Instagram(cfg), YouTube(cfg)
+    need_host = "instagram" in cfg.platforms or cfg.dashboard.get("enabled")
+    return hosts[kind](cfg) if need_host else None, Instagram(cfg), YouTube(cfg)

@@ -86,7 +86,7 @@ class YouTube:
                                  headers={"X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size)})
         except ApiError as e:
             if "quotaExceeded" in e.body or "uploadLimitExceeded" in e.body:
-                raise QuotaReached("YouTube's daily upload limit is used up; the rest go up on the next run") from None
+                raise QuotaReached("YouTube's daily upload limit is used up; try again tomorrow") from None
             raise
         with reel.video.open("rb") as f:
             return request("PUT", headers["Location"], self.token, data=f, timeout=600,

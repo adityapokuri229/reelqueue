@@ -12,13 +12,13 @@ Work only through the `reelqueue` CLI, from the folder holding `reelqueue.toml`.
 2. Run the change with `--dry` first when it moves or deletes more than one post: `reelqueue --dry shift NAME`. The dry run knows only local files, so step 1 still matters.
 3. Run the change.
 4. Run `reelqueue verify` again.
-5. Reply with a final table, one row per day: date, Instagram, YouTube. Name any problem still open.
+5. Reply with a final table, one row per day, with a column for each platform in use. Name any problem still open.
 
 ## Commands
-- `schedule NAME "YYYY-MM-DD HH:MM"`: Instagram. "Schedule a reel" means this and nothing else; the queue copies it to YouTube by itself. Use `--platform youtube` only when the user names YouTube.
+- `schedule NAME "YYYY-MM-DD HH:MM"`: every platform in `reelqueue.toml`. When the user names one platform, or wants a different time for each, pass `--platform instagram` or `--platform youtube`. If it is unclear which they mean, ask.
 - `shift NAME --days N`: moves that reel and all later ones.
-- `cancel NAME`: back to draft, YouTube copy deleted, never re-uploaded. `requeue NAME` undoes the last part.
-- `list` (local files), `verify` (both platforms), `sync` (copy platform state into `post.json`).
+- `cancel NAME`: off the schedule, YouTube copy deleted. It can be scheduled again afterwards.
+- `list` (local files), `verify` (live platforms), `sync` (copy platform state into `post.json`).
 
 ## Ask first
 - Before `cancel` on anything with a YouTube copy: name the video and whether it is public. Pass `--yes` only after the user agrees.

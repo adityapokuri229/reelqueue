@@ -4,14 +4,14 @@ import re
 import subprocess
 
 
-def problems(reel, probe=True) -> list[str]:
+def problems(reel, probe=True, platforms=("instagram", "youtube")) -> list[str]:
     out = [f"missing {f.name}" for f in (reel.video, reel.cover) if not f.exists()]
     if not reel.meta.get("caption", "").strip():
         out.append("caption is empty in post.json")
-    if len(reel.caption) > 2200:
+    if "instagram" in platforms and len(reel.caption) > 2200:
         out.append("caption is over Instagram's 2200 characters")
-    if len(reel.meta.get("hashtags", [])) > 30:
-        out.append("more than 30 hashtags")
+    if "instagram" in platforms and len(reel.meta.get("hashtags", [])) > 30:
+        out.append("more than Instagram's 30 hashtags")
     if out or not probe:
         return out
     try:

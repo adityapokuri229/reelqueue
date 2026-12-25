@@ -1,8 +1,8 @@
 # reelqueue
 
-A small framework for posting one Instagram Reel a day and mirroring each one to YouTube Shorts, from a git repo, with your laptop off.
+A small framework for scheduling short videos to **Instagram Reels, YouTube Shorts, or both**, from a git repo, with your laptop off.
 
-You keep one folder per reel. reelqueue hosts the files, posts them to Instagram on time from GitHub Actions, and gives each reel the next free YouTube day in the same order. It checks both platforms before every change, so a reschedule cannot quietly put two posts on one day or upload the same video twice.
+You keep one folder per reel and say when it goes out and where. reelqueue books it on each platform and checks the live accounts before every change, so a reschedule cannot quietly put two posts on one day or upload the same video twice. An optional dashboard shows live insights for the platforms you use.
 
 Python 3.11+, no Python dependencies.
 
@@ -14,16 +14,18 @@ pip install .
 reelqueue demo
 ```
 
-The demo plays several days of posting on fake platforms, including a double booking being refused.
+The demo books, posts, shifts and cancels reels on fake platforms, including a double booking being refused.
 
 ## How it works
 
 ```
-reels/launch/                 schedule            every 15 min            daily
-  final.mp4   ──►  Cloudflare Pages  ──►  Instagram Reel  ──►  YouTube Short
-  cover.png        (random path)          (post-due.yml)       (yt-queue.yml, publishAt)
+reels/launch/          schedule "2030-01-31 19:00"
+  final.mp4   ──┬──►  YouTube    uploaded now as private, YouTube publishes it on time
+  cover.png     └──►  Instagram  hosted on Cloudflare Pages, posted on time by GitHub Actions
   post.json   ◄──  all state lives here, shared through git
 ```
+
+Instagram has no scheduling in its API, which is why it needs hosting and a scheduled job. If you only use YouTube, you need neither.
 
 `post.json` needs a `caption`; `hashtags`, `youtube_title` and `youtube_caption` are optional. reelqueue fills in the rest.
 
@@ -36,16 +38,17 @@ Two optional parts run on Cloudflare: a password-protected insights dashboard, a
 | Command | What it does |
 |---|---|
 | `init` | Create the config, workflows and an example reel in this folder |
-| `schedule NAME "2030-01-31 19:00"` | Host a reel and book it on Instagram. Run again to change the time. `--platform youtube` books YouTube directly |
+| `schedule NAME "2030-01-31 19:00"` | Book a reel on every platform you use. Run again to change the time. `--platform instagram` or `--platform youtube` books just that one, so each can have its own time |
 | `shift NAME --days 1` | Move a reel and every later one, on each platform where it is upcoming |
-| `cancel NAME` | Back to draft, and delete its YouTube copy |
-| `requeue NAME` | Let the queue upload a cancelled reel again |
+| `cancel NAME` | Take a reel off the schedule and delete its YouTube copy |
 | `list` | Every reel, from local files |
-| `verify` | Read both platforms. Exits 1 on clashes, duplicate titles, missed or missing posts |
+| `verify` | Read the platforms. Exits 1 on clashes, duplicate titles, missed or missing posts |
 | `sync` | Copy what the platforms say into `post.json` |
 | `deploy` | Rebuild the hosted site and dashboard, for example after editing a draft's caption |
 | `dashboard-setup` | Set up the dashboard and timer. Run again after changing a secret |
-| `post-due`, `queue` | Run by the workflows |
+| `post-due` | Run by the GitHub workflow: posts one due Instagram reel |
+
+`schedule`, `shift` and `cancel` all take `--platform`. Without it they act on every platform in `reelqueue.toml`.
 
 Put `--dry` before any command to see its effect without saving or sending: `reelqueue --dry shift launch`. A dry run uses only local files. It cannot see posts made outside reelqueue, so use `verify` for the real state.
 
@@ -55,9 +58,9 @@ Each of these comes from something that went wrong in real use.
 
 | What went wrong | What the code does |
 |---|---|
-| A reel was added to a day the queue had already filled, so two Shorts went public | One post per platform per day, checked against the live channel. `--allow-same-day` overrides |
-| A deleted Short was uploaded again by the next queue run | `cancel` leaves a marker the queue respects. A video deleted by hand is not re-uploaded either |
-| A run crashed after uploading but before saving, and the next run uploaded again | State is saved right after each upload, and existing titles on the channel are adopted, not duplicated |
+| Two Shorts went public on one day after a manual reschedule | One post per platform per day, checked against the live account on every platform before anything changes. `--allow-same-day` overrides |
+| A cancelled video stayed online and its replacement became a duplicate | `cancel` deletes the YouTube copy, and rescheduling moves the existing video instead of uploading another |
+| A run crashed after uploading but before saving, and the video was uploaded again | State is saved right after each upload, and a title already on the channel is refused |
 | Moving five scheduled Shorts by hand | `shift` moves them all, furthest first, and moves them back if YouTube refuses one |
 | A runner outage would release a pile of overdue posts | At most one per run. Anything over `max_late_hours` late is held and shown by `verify` |
 
@@ -68,10 +71,11 @@ Each of these comes from something that went wrong in real use.
 Keep your reels in their own **private** repo, separate from this one.
 
 ```bash
-reelqueue init
+reelqueue init                      # both platforms
+reelqueue init --platform youtube   # or just one
 ```
 
-Edit `reelqueue.toml` (timezone and Cloudflare project at least), and copy `.env.example` to `.env`. Commit the reel folders including `final.mp4`, because the YouTube job uploads from the repo. Git LFS works.
+Edit `reelqueue.toml` (timezone, and the Cloudflare project if you use Instagram), and copy `.env.example` to `.env`. You can change `platforms` in `reelqueue.toml` at any time. Then follow only the steps for the platforms you chose.
 
 ### 2. Instagram
 
@@ -90,9 +94,7 @@ Edit `reelqueue.toml` (timezone and Cloudflare project at least), and copy `.env
 
 Google may lock uploads from unaudited API projects as private. If your first upload does not go public on time, request an audit through the YouTube API Services form.
 
-To skip YouTube, set `enabled = false` under `[youtube]` and delete `yt-queue.yml`.
-
-### 4. Cloudflare Pages
+### 4. Cloudflare Pages (Instagram or dashboard)
 
 Install Node.js, then:
 
@@ -103,16 +105,15 @@ npx wrangler@4 pages project create my-reels --production-branch main
 
 Files are capped at 25 MB each. They sit at an unguessable address, but anyone with the link can open it, and old deployments stay online until you delete them in Cloudflare.
 
-### 5. GitHub Actions
+### 5. GitHub Actions (Instagram)
 
-Add the five values from `.env` as repository secrets, and push. Notes:
+Add `IG_ACCESS_TOKEN` and `IG_USER_ID` as repository secrets, and push. Notes:
 
 - Running every 15 minutes uses about 2,900 Actions minutes a month, and private repos on the free plan get 2,000. GitHub also starts scheduled runs late at times. The timer below fixes both.
-- The daily YouTube job runs in UTC. Set it after your usual Instagram time.
 
 ### 6. Dashboard and timer (optional)
 
-Each can be turned on without the other, in `reelqueue.toml`:
+The dashboard shows whichever platforms you use. The timer is only for Instagram. Turn on either in `reelqueue.toml`:
 
 ```toml
 [dashboard]

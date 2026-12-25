@@ -2,19 +2,20 @@
 import os
 import tomllib
 from dataclasses import dataclass, field
-from datetime import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errors import ReelqueueError
 
 FILE = "reelqueue.toml"
+PLATFORMS = ("instagram", "youtube")
 
 
 @dataclass
 class Config:
     root: Path
     timezone: ZoneInfo = field(default_factory=lambda: ZoneInfo("UTC"))
+    platforms: tuple = PLATFORMS
     reels_dir: str = "reels"
     check_media: bool = True
     max_late_hours: float = 6
@@ -30,18 +31,6 @@ class Config:
     def reels(self) -> Path:
         return self.root / self.reels_dir
 
-    @property
-    def youtube_enabled(self) -> bool:
-        return self.youtube.get("enabled", True)
-
-    @property
-    def youtube_slot(self) -> time:
-        return time.fromisoformat(self.youtube.get("slot", "19:00"))
-
-    @property
-    def youtube_delay(self) -> int:
-        return int(self.youtube.get("delay_days", 1))
-
 
 def load(start: Path) -> Config:
     start = start.resolve()
@@ -56,8 +45,11 @@ def load(start: Path) -> Config:
         tz = ZoneInfo(raw.get("timezone", "UTC"))
     except Exception:
         raise ReelqueueError(f"unknown timezone {raw.get('timezone')!r}; use a name like Asia/Kolkata") from None
+    platforms = tuple(raw.get("platforms", PLATFORMS))
+    if not platforms or set(platforms) - set(PLATFORMS):
+        raise ReelqueueError(f"platforms must list one or both of: {', '.join(PLATFORMS)}")
     return Config(
-        root=d, timezone=tz,
+        root=d, timezone=tz, platforms=platforms,
         reels_dir=raw.get("reels_dir", "reels"),
         check_media=raw.get("check_media", True),
         max_late_hours=raw.get("max_late_hours", 6),
